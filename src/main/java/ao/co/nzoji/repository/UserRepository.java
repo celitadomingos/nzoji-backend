@@ -1,5 +1,13 @@
 package ao.co.nzoji.repository;
 
-public interface UserRepository {
+import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import ao.co.nzoji.model.User;
+
+public interface UserRepository extends JpaRepository<User, Long>{
+    Optional<User> findByEmail(String email);
+    boolean existsByEmail(String email);
 
 }
