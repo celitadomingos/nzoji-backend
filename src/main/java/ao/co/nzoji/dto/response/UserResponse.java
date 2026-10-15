@@ -1,5 +1,11 @@
 package ao.co.nzoji.dto.response;
 
-public class UserResponse {
+public record UserResponse(
+    Long id,
+    String name,
+    String email,
+    String role,
+    String accountStatus,
+    boolean emailVerified
     
-}
+) {}
