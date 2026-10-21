@@ -7,8 +7,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import ao.co.nzoji.dto.request.LoginRequest;
 import ao.co.nzoji.dto.request.RegisterCompanyRequest;
 import ao.co.nzoji.dto.request.RegisterStudentRequest;
+import ao.co.nzoji.dto.response.LoginResponse;
 import ao.co.nzoji.dto.response.RegisterResponse;
 import ao.co.nzoji.service.AuthService;
 import jakarta.validation.Valid;
@@ -36,5 +38,13 @@ public class AuthController {
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(authService.registerCompany(request));
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<LoginResponse> login(
+            @Valid @RequestBody LoginRequest request) {
+        return ResponseEntity.ok(
+            authService.login(request)
+        );
     }
 }

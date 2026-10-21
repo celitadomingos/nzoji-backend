@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Locale;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -13,7 +14,7 @@ import ao.co.nzoji.dto.response.UserResponse;
 import ao.co.nzoji.model.User;
 import ao.co.nzoji.repository.UserRepository;
 
-
+@Service 
 public class UserService {
     private final UserRepository userRepository;
 
