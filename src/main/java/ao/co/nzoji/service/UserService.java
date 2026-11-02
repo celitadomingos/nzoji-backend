@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Locale;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -11,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import ao.co.nzoji.dto.request.UpdateUserRequest;
 import ao.co.nzoji.dto.response.UserResponse;
+import ao.co.nzoji.model.AccountStatus;
 import ao.co.nzoji.model.User;
 import ao.co.nzoji.repository.UserRepository;
 
@@ -82,4 +85,71 @@ public class UserService {
             user.isEmailVerified()
         );
     }
+
+    @Transactional
+    public UserResponse changeUserStatus(
+            Long id,
+            AccountStatus status) {
+
+        User user = findUser(id);
+
+        user.setAccountStatus(status);
+
+        return toResponse(userRepository.save(user));
+    }
+
+
+@Transactional(readOnly = true)
+public UserResponse getMyProfile(Authentication authentication) {
+
+    User user = getAuthenticatedUser(authentication);
+
+    return toResponse(user);
+}
+
+@Transactional
+public UserResponse updateMyProfile(
+        Authentication authentication,
+        UpdateUserRequest request) {
+
+    User user = getAuthenticatedUser(authentication);
+
+    // Por enquanto, permite alterar apenas o nome.
+    // A alteração do e-mail terá um processo
+    // próprio de confirmação.
+
+    if (request.name() == null ||
+            request.name().isBlank()) {
+
+        throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "O nome é obrigatório."
+        );
+    }
+
+    user.setName(request.name().trim());
+
+    User savedUser = userRepository.save(user);
+
+    return toResponse(savedUser);
+}
+
+    private User getAuthenticatedUser(Authentication authentication) {
+
+        if (!(authentication instanceof JwtAuthenticationToken jwtAuth)) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Autenticação inválida."
+            );
+        }
+
+        String email = jwtAuth.getToken().getSubject();
+
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Utilizador não encontrado."
+                ));
+    }
+
 }

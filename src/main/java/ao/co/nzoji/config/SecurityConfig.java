@@ -9,13 +9,18 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import ao.co.nzoji.security.PasswordChangeRequiredFilter;
 import jakarta.servlet.DispatcherType;
 
 @Configuration
@@ -27,46 +32,145 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
-    @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http)
-            throws Exception {
+    
+        @Bean
+        public SecurityFilterChain securityFilterChain(
+                HttpSecurity http,
+                JwtAuthenticationConverter jwtAuthenticationConverter,
+                PasswordChangeRequiredFilter passwordChangeRequiredFilter
+        ) throws Exception {
 
         http
             // Desactivar CSRF para a API REST
             .csrf(csrf -> csrf.disable())
 
-            // Activar a configuração CORS
-            .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+            // Activar CORS
+            .cors(cors ->
+                cors.configurationSource(corsConfigurationSource())
+            )
 
             // API sem sessão
             .sessionManagement(session ->
-                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                session.sessionCreationPolicy(
+                    SessionCreationPolicy.STATELESS
+                )
             )
 
             .formLogin(form -> form.disable())
             .httpBasic(basic -> basic.disable())
 
-            .authorizeHttpRequests(auth -> auth
+            // Activar autenticação JWT
+            .oauth2ResourceServer(oauth2 ->
+                oauth2.jwt(jwt ->
+                    jwt.jwtAuthenticationConverter(
+                        jwtAuthenticationConverter
+                    )
+                )
+            )
 
-                // Permitir requisições preflight
-                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+            
+        .authorizeHttpRequests(auth -> auth
 
-                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+            // Requisições preflight
+            .requestMatchers(
+                HttpMethod.OPTIONS, "/**"
+            ).permitAll()
 
-                // Registo público de estudantes e empresas
-                .requestMatchers(
-                    HttpMethod.POST,
-                    "/api/auth/register/student",
-                    "/api/auth/register/company",
-                    "/api/auth/login"
-                ).permitAll()
+            .dispatcherTypeMatchers(
+                DispatcherType.ERROR
+            ).permitAll()
 
-                // Restantes endpoints protegidos
-                .anyRequest().authenticated()
+            // Registo e autenticação públicos
+            .requestMatchers(
+                HttpMethod.POST,
+                "/api/auth/register/student",
+                "/api/auth/register/company",
+                "/api/auth/login",
+                "/api/auth/forgot-password",
+                "/api/auth/reset-password"
+            ).permitAll()
+
+            // Administrador
+            .requestMatchers("/api/admin/**")
+                .hasRole("ADMIN")
+
+            // Extensão
+            .requestMatchers("/api/extension/**")
+                .hasRole("EXTENSION")
+
+            // Estudante
+            .requestMatchers("/api/students/**")
+                .hasRole("STUDENT")
+
+            // Endpoints da empresa
+            .requestMatchers("/api/companies/**")
+                .hasRole("COMPANY")
+            // Endpoints da extensão
+            .requestMatchers("/api/extension/**").hasRole("EXTENSION")
+
+            // Notificações partilhadas pelos quatro perfis
+            .requestMatchers("/api/notifications/**")
+                .authenticated()
+
+            // Alteração de palavra-passe
+            .requestMatchers(
+                HttpMethod.POST,
+                "/api/auth/change-password"
+            ).authenticated()
+
+            // Todos os restantes endpoints exigem login
+            .anyRequest().authenticated()
+        );
+
+
+            http.addFilterAfter(
+                passwordChangeRequiredFilter,
+                BearerTokenAuthenticationFilter.class
             );
+
 
         return http.build();
     }
+
+
+    @Bean
+    public org.springframework.boot.web.servlet.FilterRegistrationBean<
+            PasswordChangeRequiredFilter> passwordChangeFilterRegistration(
+            PasswordChangeRequiredFilter filter) {
+
+        var registration =
+            new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
+
+        registration.setEnabled(false);
+
+        return registration;
+    }
+
+    @Bean
+    public JwtAuthenticationConverter jwtAuthenticationConverter() {
+
+        JwtAuthenticationConverter converter =
+                new JwtAuthenticationConverter();
+
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+
+            List<String> roles =
+                    jwt.getClaimAsStringList("roles");
+
+            if (roles == null) {
+                return List.<GrantedAuthority>of();
+            }
+
+            return roles.stream()
+                    .map(role -> (GrantedAuthority)
+                        new SimpleGrantedAuthority("ROLE_" + role)
+                    )
+                    .toList();
+        });
+
+        return converter;
+    }
+
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
