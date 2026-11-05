@@ -23,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.core.io.Resource;
+
 @Service
 public class StudentService {
 
@@ -427,4 +429,58 @@ public class StudentService {
 
         return value.trim();
     }
+
+
+    public Resource getMyFile(Jwt jwt, String type) {
+
+        User user = userRepository
+                .findByEmail(jwt.getSubject())
+                .orElseThrow(() ->
+                    new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Utilizador não encontrado."
+                    )
+                );
+
+        Student student = studentRepository
+                .findById(user.getId())
+                .orElseThrow(() ->
+                    new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Perfil do estudante não encontrado."
+                    )
+                );
+
+        String storedPath;
+
+        switch (type) {
+            case "image":
+                storedPath = student.getProfileImagePath();
+                break;
+
+            case "cv":
+                storedPath = student.getCvPath();
+                break;
+
+            case "enrollment-proof":
+                storedPath = student.getEnrollmentProofPath();
+                break;
+
+            default:
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Tipo de ficheiro inválido."
+                );
+        }
+
+        if (storedPath == null || storedPath.isBlank()) {
+            throw new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "O ficheiro ainda não foi carregado."
+            );
+        }
+
+        return fileStorageService.load(storedPath);
+    }
+
 }

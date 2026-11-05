@@ -8,11 +8,15 @@ import ao.co.nzoji.service.StudentService;
 import jakarta.validation.Valid;
 
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaTypeFactory;
 
 @RestController
 @RequestMapping("/api/students")
@@ -104,4 +108,25 @@ public class StudentController {
 
         return studentService.submitForReview(jwt);
     }
+
+
+    @GetMapping("/me/{documentType}")
+    public ResponseEntity<Resource> getMyFile(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String documentType) {
+
+        Resource resource = studentService.getMyFile(
+                jwt,
+                documentType
+        );
+
+        return ResponseEntity.ok()
+                .contentType(
+                    MediaTypeFactory.getMediaType(resource)
+                        .orElse(MediaType.APPLICATION_OCTET_STREAM)
+                )
+                .body(resource);
+    }
+
+    
 }

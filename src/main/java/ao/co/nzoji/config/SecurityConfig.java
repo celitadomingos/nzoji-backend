@@ -112,6 +112,11 @@ public class SecurityConfig {
             .requestMatchers("/api/notifications/**")
                 .authenticated()
 
+            .requestMatchers(
+                HttpMethod.GET,
+                "/api/companies/*/logo"
+            ).permitAll()
+
             // Alteração de palavra-passe
             .requestMatchers(
                 HttpMethod.POST,

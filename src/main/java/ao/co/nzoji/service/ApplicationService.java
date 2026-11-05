@@ -1,3 +1,4 @@
+
 package ao.co.nzoji.service;
 
 import ao.co.nzoji.dto.request.CreateApplicationRequest;
@@ -20,6 +21,16 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ApplicationService {
 
+    private static final ZoneId ZONE =
+        ZoneId.of("Africa/Luanda");
+
+    private static final List<InternshipStatus> BLOCKING_STATUSES =
+        List.of(
+            InternshipStatus.PENDING_FORMALIZATION,
+            InternshipStatus.READY_TO_START,
+            InternshipStatus.ACTIVE
+        );
+
     private final ApplicationRepository applicationRepository;
     private final ApplicationStatusHistoryRepository historyRepository;
     private final StudentRepository studentRepository;
@@ -27,6 +38,7 @@ public class ApplicationService {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final JobEligibilityService eligibilityService;
+    private final InternshipRepository internshipRepository;
 
     public ApplicationService(
             ApplicationRepository applicationRepository,
@@ -35,7 +47,8 @@ public class ApplicationService {
             JobRepository jobRepository,
             UserRepository userRepository,
             NotificationService notificationService,
-            JobEligibilityService eligibilityService) {
+            JobEligibilityService eligibilityService,
+            InternshipRepository internshipRepository) {
 
         this.applicationRepository = applicationRepository;
         this.historyRepository = historyRepository;
@@ -44,13 +57,33 @@ public class ApplicationService {
         this.userRepository = userRepository;
         this.notificationService = notificationService;
         this.eligibilityService = eligibilityService;
+        this.internshipRepository = internshipRepository;
     }
 
     // =====================================
-    // IDENTIFICAR ESTUDANTE AUTENTICADO
+    // ESTUDANTE AUTENTICADO PARA CANDIDATURAS
     // =====================================
 
     private Student getAuthenticatedStudent(Jwt jwt) {
+
+        Student student = getAuthenticatedStudentForReading(jwt);
+
+        if (student.getStatus() != ProfileStatus.APPROVED) {
+            throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "O teu perfil precisa de aprovação da Extensão "
+                    + "antes de te candidatares."
+            );
+        }
+
+        return student;
+    }
+
+    // =====================================
+    // ESTUDANTE AUTENTICADO PARA CONSULTAS
+    // =====================================
+
+    private Student getAuthenticatedStudentForReading(Jwt jwt) {
 
         if (jwt == null || jwt.getSubject() == null) {
             throw new ResponseStatusException(
@@ -59,7 +92,8 @@ public class ApplicationService {
             );
         }
 
-        User user = userRepository.findByEmail(jwt.getSubject())
+        User user = userRepository
+            .findByEmail(jwt.getSubject())
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.UNAUTHORIZED,
                 "Utilizador não encontrado."
@@ -79,20 +113,33 @@ public class ApplicationService {
             );
         }
 
-        Student student = studentRepository.findById(user.getId())
+        return studentRepository.findById(user.getId())
             .orElseThrow(() -> new ResponseStatusException(
-                HttpStatus.FORBIDDEN,
-                "Completa primeiro o teu perfil."
+                HttpStatus.NOT_FOUND,
+                "Perfil do estudante não encontrado."
             ));
+    }
 
-        if (student.getStatus() != ProfileStatus.APPROVED) {
+    // =====================================
+    // VERIFICAR ESTÁGIOS EXISTENTES
+    // =====================================
+
+    private void validateInternshipEligibility(Student student) {
+
+        boolean hasBlockingInternship = internshipRepository
+            .existsByApplicationStudentIdAndStatusIn(
+                student.getId(),
+                BLOCKING_STATUSES
+            );
+
+        if (hasBlockingInternship) {
             throw new ResponseStatusException(
-                HttpStatus.FORBIDDEN,
-                "O teu perfil precisa de aprovação da Extensão."
+                HttpStatus.CONFLICT,
+                "Já tens um estágio pendente de formalização, "
+                    + "formalizado ou em curso. "
+                    + "Não podes submeter novas candidaturas."
             );
         }
-
-        return student;
     }
 
     // =====================================
@@ -105,7 +152,19 @@ public class ApplicationService {
             Long jobId,
             CreateApplicationRequest request) {
 
+        // =====================================
+        // VALIDAR ESTUDANTE
+        // =====================================
+
         Student student = getAuthenticatedStudent(jwt);
+
+        // Impedir novas candidaturas quando existe
+        // estágio pendente, formalizado ou activo.
+        validateInternshipEligibility(student);
+
+        // =====================================
+        // CONSULTAR VAGA
+        // =====================================
 
         Job job = jobRepository.findById(jobId)
             .orElseThrow(() -> new ResponseStatusException(
@@ -113,7 +172,10 @@ public class ApplicationService {
                 "Vaga não encontrada."
             ));
 
-        // A vaga deve estar publicada
+        // =====================================
+        // VALIDAR PUBLICAÇÃO
+        // =====================================
+
         if (job.getStatus() != JobStatus.PUBLISHED) {
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT,
@@ -121,9 +183,14 @@ public class ApplicationService {
             );
         }
 
-        // A empresa deve continuar aprovada
+        // =====================================
+        // VALIDAR EMPRESA
+        // =====================================
+
         if (job.getCompany().getStatus()
-                != ProfileStatus.APPROVED) {
+                != ProfileStatus.APPROVED
+                || job.getCompany().getUser().getAccountStatus()
+                != AccountStatus.ACTIVE) {
 
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT,
@@ -131,10 +198,11 @@ public class ApplicationService {
             );
         }
 
-        // Verificar prazo
-        LocalDate today = LocalDate.now(
-            ZoneId.of("Africa/Luanda")
-        );
+        // =====================================
+        // VALIDAR PRAZO
+        // =====================================
+
+        LocalDate today = LocalDate.now(ZONE);
 
         if (job.getApplicationDeadline() == null
                 || job.getApplicationDeadline().isBefore(today)) {
@@ -145,7 +213,10 @@ public class ApplicationService {
             );
         }
 
-        // Validar critérios académicos
+        // =====================================
+        // VALIDAR CRITÉRIOS ACADÉMICOS
+        // =====================================
+
         String eligibilityError =
             eligibilityService.checkEligibility(student, job);
 
@@ -156,9 +227,13 @@ public class ApplicationService {
             );
         }
 
-        // Impedir candidaturas duplicadas
+        // =====================================
+        // IMPEDIR CANDIDATURA DUPLICADA
+        // =====================================
+
         if (applicationRepository.existsByStudentIdAndJobId(
-                student.getId(), jobId)) {
+                student.getId(),
+                jobId)) {
 
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT,
@@ -166,8 +241,10 @@ public class ApplicationService {
             );
         }
 
-        // Impedir novas candidaturas após aceitação,
-        // salvo autorização da Extensão
+        // =====================================
+        // VERIFICAR CANDIDATURA ACEITE
+        // =====================================
+
         boolean alreadyAccepted =
             applicationRepository.existsByStudentIdAndStatusIn(
                 student.getId(),
@@ -185,7 +262,14 @@ public class ApplicationService {
             );
         }
 
-        // Criar candidatura
+        // A autorização de recandidatura não ignora
+        // a existência de um estágio bloqueante,
+        // porque essa verificação já ocorreu acima.
+
+        // =====================================
+        // CRIAR CANDIDATURA
+        // =====================================
+
         Application application = new Application();
 
         application.setStudent(student);
@@ -203,7 +287,10 @@ public class ApplicationService {
         Application saved =
             applicationRepository.saveAndFlush(application);
 
-        // Registar primeiro evento do histórico
+        // =====================================
+        // REGISTAR HISTÓRICO
+        // =====================================
+
         ApplicationStatusHistory history =
             new ApplicationStatusHistory();
 
@@ -215,7 +302,10 @@ public class ApplicationService {
 
         historyRepository.save(history);
 
-        // Notificar a empresa
+        // =====================================
+        // NOTIFICAR EMPRESA
+        // =====================================
+
         notificationService.create(
             job.getCompany().getUser(),
             NotificationType.APPLICATION_RECEIVED,
@@ -235,10 +325,13 @@ public class ApplicationService {
     @Transactional(readOnly = true)
     public List<ApplicationResponse> getMyApplications(Jwt jwt) {
 
-        Student student = getAuthenticatedStudent(jwt);
+        Student student =
+            getAuthenticatedStudentForReading(jwt);
 
         return applicationRepository
-            .findByStudentIdOrderBySubmittedAtDesc(student.getId())
+            .findByStudentIdOrderBySubmittedAtDesc(
+                student.getId()
+            )
             .stream()
             .map(this::toResponse)
             .toList();
@@ -253,7 +346,8 @@ public class ApplicationService {
             Jwt jwt,
             Long applicationId) {
 
-        Student student = getAuthenticatedStudent(jwt);
+        Student student =
+            getAuthenticatedStudentForReading(jwt);
 
         Application application = applicationRepository
             .findByIdAndStudentId(
@@ -277,30 +371,127 @@ public class ApplicationService {
             Jwt jwt,
             Long applicationId) {
 
-        Student student = getAuthenticatedStudent(jwt);
+        Student student =
+            getAuthenticatedStudentForReading(jwt);
 
-        // Confirmar que a candidatura pertence
-        // ao estudante autenticado
-        applicationRepository.findByIdAndStudentId(
-            applicationId,
-            student.getId()
-        ).orElseThrow(() -> new ResponseStatusException(
-            HttpStatus.NOT_FOUND,
-            "Candidatura não encontrada."
-        ));
+        applicationRepository
+            .findByIdAndStudentId(
+                applicationId,
+                student.getId()
+            )
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Candidatura não encontrada."
+            ));
 
         return historyRepository
-            .findByApplicationIdOrderByCreatedAtAscIdAsc(applicationId)
+            .findByApplicationIdOrderByCreatedAtAscIdAsc(
+                applicationId
+            )
             .stream()
-            .map(history -> new ApplicationStatusHistoryResponse(
-                history.getId(),
-                history.getApplication().getId(),
-                history.getPreviousStatus(),
-                history.getNewStatus(),
-                history.getObservation(),
-                history.getCreatedAt()
-            ))
+            .map(history ->
+                new ApplicationStatusHistoryResponse(
+                    history.getId(),
+                    history.getApplication().getId(),
+                    history.getPreviousStatus(),
+                    history.getNewStatus(),
+                    history.getObservation(),
+                    history.getCreatedAt()
+                )
+            )
             .toList();
+    }
+
+    // =====================================
+    // RETIRAR CANDIDATURA
+    // =====================================
+
+    @Transactional
+    public ApplicationResponse withdrawApplication(
+            Jwt jwt,
+            Long applicationId) {
+
+        Student student =
+            getAuthenticatedStudentForReading(jwt);
+
+        Application application = applicationRepository
+            .findByIdAndStudentId(
+                applicationId,
+                student.getId()
+            )
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Candidatura não encontrada."
+            ));
+
+        ApplicationStatus previousStatus =
+            application.getStatus();
+
+        boolean canWithdraw = switch (previousStatus) {
+
+            case SUBMITTED,
+                 UNDER_REVIEW,
+                 SHORTLISTED,
+                 INTERVIEW_SCHEDULED,
+                 INTERVIEW_COMPLETED -> true;
+
+            case ACCEPTED,
+                 REJECTED,
+                 WITHDRAWN,
+                 CANCELLED -> false;
+        };
+
+        if (!canWithdraw) {
+            throw new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "Esta candidatura não pode ser retirada "
+                    + "no estado actual."
+            );
+        }
+
+        // =====================================
+        // ACTUALIZAR ESTADO
+        // =====================================
+
+        application.setStatus(ApplicationStatus.WITHDRAWN);
+
+        Application saved =
+            applicationRepository.saveAndFlush(application);
+
+        // =====================================
+        // REGISTAR HISTÓRICO
+        // =====================================
+
+        ApplicationStatusHistory history =
+            new ApplicationStatusHistory();
+
+        history.setApplication(saved);
+        history.setPreviousStatus(previousStatus);
+        history.setNewStatus(ApplicationStatus.WITHDRAWN);
+        history.setChangedBy(student.getUser());
+        history.setObservation(
+            "Candidatura retirada pelo estudante."
+        );
+
+        historyRepository.save(history);
+
+        // =====================================
+        // NOTIFICAR EMPRESA
+        // =====================================
+
+        notificationService.create(
+            saved.getJob().getCompany().getUser(),
+            NotificationType.APPLICATION_STATUS_CHANGED,
+            "Candidatura retirada",
+            "O estudante "
+                + student.getUser().getName()
+                + " retirou a candidatura à vaga \""
+                + saved.getJob().getTitle()
+                + "\".",
+            "/company/applications/" + saved.getId()
+        );
+
+        return toResponse(saved);
     }
 
     // =====================================
@@ -347,109 +538,4 @@ public class ApplicationService {
             application.getUpdatedAt()
         );
     }
-
-
-    // =====================================
-    // RETIRAR CANDIDATURA
-    // =====================================
-
-    @Transactional
-    public ApplicationResponse withdrawApplication(
-            Jwt jwt,
-            Long applicationId) {
-
-        // Verificar a identidade do utilizador
-        if (jwt == null || jwt.getSubject() == null) {
-            throw new ResponseStatusException(
-                HttpStatus.UNAUTHORIZED,
-                "É necessário iniciar sessão."
-            );
-        }
-
-        User user = userRepository.findByEmail(jwt.getSubject())
-            .orElseThrow(() -> new ResponseStatusException(
-                HttpStatus.UNAUTHORIZED,
-                "Utilizador não encontrado."
-            ));
-
-        if (user.getRole() != Role.STUDENT
-                || user.getAccountStatus() != AccountStatus.ACTIVE) {
-
-            throw new ResponseStatusException(
-                HttpStatus.FORBIDDEN,
-                "Operação não permitida."
-            );
-        }
-
-        // Procurar apenas candidaturas do próprio estudante
-        Application application = applicationRepository
-            .findByIdAndStudentId(applicationId, user.getId())
-            .orElseThrow(() -> new ResponseStatusException(
-                HttpStatus.NOT_FOUND,
-                "Candidatura não encontrada."
-            ));
-
-        ApplicationStatus previousStatus = application.getStatus();
-
-        boolean canWithdraw = switch (previousStatus) {
-            case SUBMITTED,
-                UNDER_REVIEW,
-                SHORTLISTED,
-                INTERVIEW_SCHEDULED,
-                INTERVIEW_COMPLETED -> true;
-
-            case ACCEPTED,
-                REJECTED,
-                WITHDRAWN,
-                CANCELLED -> false;
-        };
-
-        if (!canWithdraw) {
-            throw new ResponseStatusException(
-                HttpStatus.CONFLICT,
-                "Esta candidatura não pode ser retirada "
-                    + "no estado actual."
-            );
-        }
-
-        // Actualizar estado
-        application.setStatus(ApplicationStatus.WITHDRAWN);
-
-        Application saved =
-            applicationRepository.saveAndFlush(application);
-
-        // =====================================
-        // REGISTAR HISTÓRICO
-        // =====================================
-
-        ApplicationStatusHistory history =
-            new ApplicationStatusHistory();
-
-        history.setApplication(saved);
-        history.setPreviousStatus(previousStatus);
-        history.setNewStatus(ApplicationStatus.WITHDRAWN);
-        history.setChangedBy(user);
-        history.setObservation(
-            "Candidatura retirada pelo estudante."
-        );
-
-        historyRepository.save(history);
-
-        // =====================================
-        // NOTIFICAR EMPRESA
-        // =====================================
-
-        notificationService.create(
-            saved.getJob().getCompany().getUser(),
-            NotificationType.APPLICATION_STATUS_CHANGED,
-            "Candidatura retirada",
-            "O estudante " + user.getName()
-                + " retirou a candidatura à vaga \""
-                + saved.getJob().getTitle() + "\".",
-            "/company/applications/" + saved.getId()
-        );
-
-        return toResponse(saved);
-    }
-
 }

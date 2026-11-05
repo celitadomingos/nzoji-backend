@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.core.io.Resource;
+
 @Service
 public class CompanyService {
 
@@ -401,4 +403,91 @@ public class CompanyService {
             ? null
             : value.trim();
     }
+
+
+    // =====================================
+    // CONSULTAR LOGÓTIPO
+    // =====================================
+
+    @Transactional(readOnly = true)
+    public Resource getMyLogo(Jwt jwt) {
+
+        Company company = findMyCompany(jwt);
+
+        String path = company.getLogoPath();
+
+        return loadCompanyDocument(
+            path,
+            "Logótipo não encontrado."
+        );
+    }
+
+    // =====================================
+    // CONSULTAR CERTIDÃO COMERCIAL
+    // =====================================
+
+    @Transactional(readOnly = true)
+    public Resource getMyRegistrationDocument(Jwt jwt) {
+
+        Company company = findMyCompany(jwt);
+
+        String path = company.getRegistrationDocumentPath();
+
+        return loadCompanyDocument(
+            path,
+            "Certidão comercial não encontrada."
+        );
+    }
+
+    // =====================================
+    // CONSULTAR DOCUMENTO DE NIF
+    // =====================================
+
+    @Transactional(readOnly = true)
+    public Resource getMyNifDocument(Jwt jwt) {
+
+        Company company = findMyCompany(jwt);
+
+        String path = company.getNifDocumentPath();
+
+        return loadCompanyDocument(
+            path,
+            "Documento de NIF não encontrado."
+        );
+    }
+
+    // =====================================
+    // OBTER A EMPRESA AUTENTICADA
+    // =====================================
+
+    private Company findMyCompany(Jwt jwt) {
+
+        User user = getAuthenticatedCompany(jwt);
+
+        return companyRepository.findById(user.getId())
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Perfil da empresa não encontrado."
+            ));
+    }
+
+    // =====================================
+    // CARREGAR DOCUMENTO GUARDADO
+    // =====================================
+
+    private Resource loadCompanyDocument(
+            String storedPath,
+            String notFoundMessage) {
+
+        if (storedPath == null || storedPath.isBlank()) {
+
+            throw new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                notFoundMessage
+            );
+        }
+
+        return fileStorageService.load(storedPath);
+    }
+
 }

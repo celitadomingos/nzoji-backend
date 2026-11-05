@@ -9,6 +9,7 @@ public record StudentJobResponse(
     // EMPRESA
     Long companyId,
     String companyName,
+    String companyLogoUrl,
 
     // INFORMAÇÕES DA VAGA
     String title,

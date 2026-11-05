@@ -22,6 +22,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.core.io.Resource;
+
+
 @Service
 public class ValidationService {
 
@@ -32,6 +35,7 @@ public class ValidationService {
 
     private final CompanyRepository companyRepository;
     private final CompanyValidationHistoryRepository companyHistoryRepository;
+    private final FileStorageService fileStorageService;
 
     // =====================================
     // CONSTRUTOR
@@ -43,7 +47,8 @@ public class ValidationService {
             ValidationRepository validationRepository,
             NotificationService notificationService,
             CompanyRepository companyRepository,
-            CompanyValidationHistoryRepository companyHistoryRepository) {
+            CompanyValidationHistoryRepository companyHistoryRepository,
+            FileStorageService fileStorageService) {
 
         this.studentRepository = studentRepository;
         this.userRepository = userRepository;
@@ -51,6 +56,7 @@ public class ValidationService {
         this.notificationService = notificationService;
         this.companyRepository = companyRepository;
         this.companyHistoryRepository = companyHistoryRepository;
+        this.fileStorageService = fileStorageService;
     }
 
     // =====================================
@@ -731,6 +737,97 @@ private void requireCompanyPending(Company company) {
             reviewer != null ? reviewer.getId() : null,
             reviewer != null ? reviewer.getName() : null
         );
+    }
+
+
+    public Resource getStudentFile(
+            Jwt jwt,
+            Long studentId,
+            String type) {
+
+        // Confirmar que o perfil existe
+        Student student = studentRepository
+            .findById(studentId)
+            .orElseThrow(() ->
+                new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Estudante não encontrado."
+                )
+            );
+
+        String storedPath = switch (type) {
+
+            case "image" ->
+                student.getProfileImagePath();
+
+            case "cv" ->
+                student.getCvPath();
+
+            case "enrollment-proof" ->
+                student.getEnrollmentProofPath();
+
+            default ->
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Tipo de ficheiro inválido."
+                );
+        };
+
+        if (storedPath == null || storedPath.isBlank()) {
+            throw new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "O documento não foi carregado."
+            );
+        }
+
+        return fileStorageService.load(storedPath);
+    }
+
+
+    
+    // =====================================
+    // CONSULTAR DOCUMENTOS DA EMPRESA
+    // =====================================
+
+    @Transactional(readOnly = true)
+    public Resource getCompanyFile(
+            Jwt jwt,
+            Long companyId,
+            String type) {
+
+        // Verificar que o utilizador é da Extensão
+        getExtensionUser(jwt);
+
+        // Consultar a empresa
+        Company company = findCompany(companyId);
+
+        // Seleccionar o documento solicitado
+        String storedPath = switch (type) {
+
+            case "logo" ->
+                company.getLogoPath();
+
+            case "registration-document" ->
+                company.getRegistrationDocumentPath();
+
+            case "nif-document" ->
+                company.getNifDocumentPath();
+
+            default ->
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Tipo de documento inválido."
+                );
+        };
+
+        if (storedPath == null || storedPath.isBlank()) {
+            throw new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "A empresa ainda não carregou este documento."
+            );
+        }
+
+        return fileStorageService.load(storedPath);
     }
 
 }

@@ -1,3 +1,4 @@
+
 package ao.co.nzoji.service;
 
 import ao.co.nzoji.dto.request.UpdateApplicationStatusRequest;
@@ -21,9 +22,14 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CompanyApplicationService {
 
+    private static final ZoneId ZONE =
+        ZoneId.of("Africa/Luanda");
+
     private final ApplicationRepository applicationRepository;
     private final ApplicationStatusHistoryRepository historyRepository;
     private final JobRepository jobRepository;
+    private final StudentRepository studentRepository;
+    private final InternshipRepository internshipRepository;
     private final CompanyRepository companyRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
@@ -32,6 +38,8 @@ public class CompanyApplicationService {
             ApplicationRepository applicationRepository,
             ApplicationStatusHistoryRepository historyRepository,
             JobRepository jobRepository,
+            StudentRepository studentRepository,
+            InternshipRepository internshipRepository,
             CompanyRepository companyRepository,
             UserRepository userRepository,
             NotificationService notificationService) {
@@ -39,6 +47,8 @@ public class CompanyApplicationService {
         this.applicationRepository = applicationRepository;
         this.historyRepository = historyRepository;
         this.jobRepository = jobRepository;
+        this.studentRepository = studentRepository;
+        this.internshipRepository = internshipRepository;
         this.companyRepository = companyRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
@@ -57,7 +67,8 @@ public class CompanyApplicationService {
             );
         }
 
-        User user = userRepository.findByEmail(jwt.getSubject())
+        User user = userRepository
+            .findByEmail(jwt.getSubject())
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.UNAUTHORIZED,
                 "Utilizador não encontrado."
@@ -79,6 +90,10 @@ public class CompanyApplicationService {
 
         return user;
     }
+
+    // =====================================
+    // VALIDAR EMPRESA APROVADA
+    // =====================================
 
     private void requireApprovedCompany(User user) {
 
@@ -107,7 +122,9 @@ public class CompanyApplicationService {
         User user = getCompanyUser(jwt);
 
         return applicationRepository
-            .findByJobCompanyIdOrderBySubmittedAtDesc(user.getId())
+            .findByJobCompanyIdOrderBySubmittedAtDesc(
+                user.getId()
+            )
             .stream()
             .map(this::toResponse)
             .toList();
@@ -124,7 +141,8 @@ public class CompanyApplicationService {
 
         User user = getCompanyUser(jwt);
 
-        jobRepository.findByIdAndCompanyId(jobId, user.getId())
+        jobRepository
+            .findByIdAndCompanyId(jobId, user.getId())
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
                 "Vaga não encontrada."
@@ -148,8 +166,10 @@ public class CompanyApplicationService {
 
         User user = getCompanyUser(jwt);
 
-        Application application =
-            findOwnedApplication(user.getId(), applicationId);
+        Application application = findOwnedApplication(
+            user.getId(),
+            applicationId
+        );
 
         return toResponse(application);
     }
@@ -165,6 +185,7 @@ public class CompanyApplicationService {
             UpdateApplicationStatusRequest request) {
 
         User user = getCompanyUser(jwt);
+
         requireApprovedCompany(user);
 
         if (request == null || request.status() == null) {
@@ -174,26 +195,89 @@ public class CompanyApplicationService {
             );
         }
 
-        Application application =
-            findOwnedApplication(user.getId(), applicationId);
+        Application application = findOwnedApplication(
+            user.getId(),
+            applicationId
+        );
 
-        ApplicationStatus previousStatus = application.getStatus();
-        ApplicationStatus newStatus = request.status();
+        ApplicationStatus previousStatus =
+            application.getStatus();
+
+        ApplicationStatus newStatus =
+            request.status();
+
+        // =====================================
+        // VALIDAR TRANSIÇÃO
+        // =====================================
 
         validateTransition(previousStatus, newStatus);
 
-        // Ao aceitar um estudante, precisamos de garantir
-        // que não existem mais aceites do que posições.
+        // =====================================
+        // VALIDAR ACEITAÇÃO DO ESTUDANTE
+        // =====================================
 
         if (newStatus == ApplicationStatus.ACCEPTED) {
 
+            Long studentId =
+                application.getStudent().getId();
+
+            // Bloquear o estudante para impedir
+            // aceitações simultâneas por empresas
+            // diferentes.
+            studentRepository
+                .findByIdForUpdate(studentId)
+                .orElseThrow(() -> new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Estudante não encontrado."
+                ));
+
+            // Verificar se já existe uma candidatura aceite.
+            if (applicationRepository
+                    .existsByStudentIdAndStatus(
+                        studentId,
+                        ApplicationStatus.ACCEPTED
+                    )) {
+
+                throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Este estudante já possui outra "
+                        + "candidatura aceite."
+                );
+            }
+
+            // Verificar estágios pendentes,
+            // formalizados ou em curso.
+            boolean hasOngoingInternship = internshipRepository
+                .existsByApplicationStudentIdAndStatusIn(
+                    studentId,
+                    List.of(
+                        InternshipStatus.PENDING_FORMALIZATION,
+                        InternshipStatus.READY_TO_START,
+                        InternshipStatus.ACTIVE
+                    )
+                );
+
+            if (hasOngoingInternship) {
+                throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Este estudante já possui um estágio "
+                        + "pendente de formalização, "
+                        + "formalizado ou em curso."
+                );
+            }
+
+            // Bloquear a vaga para garantir
+            // o limite de posições disponíveis.
             Job lockedJob = jobRepository
-                .findByIdForUpdate(application.getJob().getId())
+                .findByIdForUpdate(
+                    application.getJob().getId()
+                )
                 .orElseThrow(() -> new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Vaga não encontrada."
                 ));
 
+            // Verificar número de candidatos aceites.
             long accepted = applicationRepository
                 .countByJobIdAndStatus(
                     lockedJob.getId(),
@@ -201,27 +285,19 @@ public class CompanyApplicationService {
                 );
 
             if (lockedJob.getPositions() == null
+                    || lockedJob.getPositions() <= 0
                     || accepted >= lockedJob.getPositions()) {
 
                 throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "A vaga já atingiu o limite de candidatos aceites."
-                );
-            }
-
-            if (applicationRepository.existsByStudentIdAndStatus(
-                    application.getStudent().getId(),
-                    ApplicationStatus.ACCEPTED)) {
-
-                throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Este estudante já possui outra candidatura aceite."
+                    "A vaga já atingiu o limite "
+                        + "de candidatos aceites."
                 );
             }
         }
 
         // =====================================
-        // ENTREVISTA
+        // AGENDAMENTO DE ENTREVISTA
         // =====================================
 
         if (newStatus == ApplicationStatus.INTERVIEW_SCHEDULED) {
@@ -233,18 +309,20 @@ public class CompanyApplicationService {
                 );
             }
 
-            LocalDateTime now = LocalDateTime.now(
-                ZoneId.of("Africa/Luanda")
-            );
+            LocalDateTime now =
+                LocalDateTime.now(ZONE);
 
             if (!request.interviewScheduledAt().isAfter(now)) {
                 throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "A entrevista deve ser agendada para uma data futura."
+                    "A entrevista deve ser agendada "
+                        + "para uma data futura."
                 );
             }
 
-            String mode = clean(request.interviewMode());
+            String mode = clean(
+                request.interviewMode()
+            );
 
             if (mode == null
                     || !Set.of("PRESENTIAL", "REMOTE")
@@ -252,11 +330,14 @@ public class CompanyApplicationService {
 
                 throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "A entrevista deve ser PRESENTIAL ou REMOTE."
+                    "A entrevista deve ser "
+                        + "PRESENTIAL ou REMOTE."
                 );
             }
 
-            String location = clean(request.interviewLocation());
+            String location = clean(
+                request.interviewLocation()
+            );
 
             if (location == null) {
                 throw new ResponseStatusException(
@@ -268,26 +349,51 @@ public class CompanyApplicationService {
             if (location.length() > 500) {
                 throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "O local ou link ultrapassa 500 caracteres."
+                    "O local ou link ultrapassa "
+                        + "500 caracteres."
+                );
+            }
+
+            String instructions = clean(
+                request.interviewInstructions()
+            );
+
+            if (instructions != null
+                    && instructions.length() > 1000) {
+
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "As instruções não podem ultrapassar "
+                        + "1000 caracteres."
                 );
             }
 
             application.setInterviewScheduledAt(
                 request.interviewScheduledAt()
             );
+
             application.setInterviewMode(mode);
             application.setInterviewLocation(location);
-            application.setInterviewInstructions(
-                clean(request.interviewInstructions())
-            );
+            application.setInterviewInstructions(instructions);
         }
 
         // =====================================
         // OBSERVAÇÕES E DECISÃO
         // =====================================
 
-        String feedback = clean(request.feedback());
+        String feedback = clean(
+            request.feedback()
+        );
 
+        if (feedback != null && feedback.length() > 1000) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "O comentário não pode ultrapassar "
+                    + "1000 caracteres."
+            );
+        }
+
+        // Rejeição exige motivo.
         if (newStatus == ApplicationStatus.REJECTED
                 && feedback == null) {
 
@@ -305,10 +411,15 @@ public class CompanyApplicationService {
                 || newStatus == ApplicationStatus.REJECTED) {
 
             application.setDecidedAt(
-                LocalDateTime.now(ZoneId.of("Africa/Luanda"))
+                LocalDateTime.now(ZONE)
             );
+
             application.setDecidedBy(user);
         }
+
+        // =====================================
+        // GUARDAR ESTADO
+        // =====================================
 
         application.setStatus(newStatus);
 
@@ -316,7 +427,7 @@ public class CompanyApplicationService {
             applicationRepository.saveAndFlush(application);
 
         // =====================================
-        // HISTÓRICO
+        // REGISTAR HISTÓRICO
         // =====================================
 
         ApplicationStatusHistory history =
@@ -326,15 +437,15 @@ public class CompanyApplicationService {
         history.setPreviousStatus(previousStatus);
         history.setNewStatus(newStatus);
         history.setChangedBy(user);
+
         history.setObservation(
-            
             buildObservation(newStatus, feedback)
         );
 
         historyRepository.save(history);
 
         // =====================================
-        // NOTIFICAÇÃO
+        // NOTIFICAR ESTUDANTE
         // =====================================
 
         NotificationType type =
@@ -364,19 +475,26 @@ public class CompanyApplicationService {
 
         User user = getCompanyUser(jwt);
 
-        findOwnedApplication(user.getId(), applicationId);
+        findOwnedApplication(
+            user.getId(),
+            applicationId
+        );
 
         return historyRepository
-            .findByApplicationIdOrderByCreatedAtAscIdAsc(applicationId)
+            .findByApplicationIdOrderByCreatedAtAscIdAsc(
+                applicationId
+            )
             .stream()
-            .map(history -> new ApplicationStatusHistoryResponse(
-                history.getId(),
-                history.getApplication().getId(),
-                history.getPreviousStatus(),
-                history.getNewStatus(),
-                history.getObservation(),
-                history.getCreatedAt()
-            ))
+            .map(history ->
+                new ApplicationStatusHistoryResponse(
+                    history.getId(),
+                    history.getApplication().getId(),
+                    history.getPreviousStatus(),
+                    history.getNewStatus(),
+                    history.getObservation(),
+                    history.getCreatedAt()
+                )
+            )
             .toList();
     }
 
@@ -410,7 +528,10 @@ public class CompanyApplicationService {
                 next == ApplicationStatus.ACCEPTED
                 || next == ApplicationStatus.REJECTED;
 
-            case ACCEPTED, REJECTED, WITHDRAWN, CANCELLED -> false;
+            case ACCEPTED,
+                 REJECTED,
+                 WITHDRAWN,
+                 CANCELLED -> false;
         };
 
         if (!allowed) {
@@ -423,7 +544,7 @@ public class CompanyApplicationService {
     }
 
     // =====================================
-    // MÉTODOS AUXILIARES
+    // CONSULTAR CANDIDATURA DA EMPRESA
     // =====================================
 
     private Application findOwnedApplication(
@@ -431,35 +552,65 @@ public class CompanyApplicationService {
             Long applicationId) {
 
         return applicationRepository
-            .findByIdAndJobCompanyId(applicationId, companyId)
+            .findByIdAndJobCompanyId(
+                applicationId,
+                companyId
+            )
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
                 "Candidatura não encontrada."
             ));
     }
 
+    // =====================================
+    // LIMPAR TEXTO
+    // =====================================
+
     private String clean(String value) {
+
         if (value == null || value.isBlank()) {
             return null;
         }
+
         return value.trim();
     }
 
-    
+    // =====================================
+    // CONSTRUIR OBSERVAÇÃO
+    // =====================================
+
     private String buildObservation(
             ApplicationStatus status,
             String feedback) {
 
         String label = switch (status) {
-            case SUBMITTED -> "Candidatura submetida.";
-            case UNDER_REVIEW -> "Candidatura em análise.";
-            case SHORTLISTED -> "Candidato pré-seleccionado.";
-            case INTERVIEW_SCHEDULED -> "Entrevista agendada.";
-            case INTERVIEW_COMPLETED -> "Entrevista realizada.";
-            case ACCEPTED -> "Candidatura aceite.";
-            case REJECTED -> "Candidatura rejeitada.";
-            case WITHDRAWN -> "Candidatura retirada.";
-            case CANCELLED -> "Candidatura cancelada.";
+
+            case SUBMITTED ->
+                "Candidatura submetida.";
+
+            case UNDER_REVIEW ->
+                "Candidatura em análise.";
+
+            case SHORTLISTED ->
+                "Candidato pré-seleccionado.";
+
+            case INTERVIEW_SCHEDULED ->
+                "Entrevista agendada.";
+
+            case INTERVIEW_COMPLETED ->
+                "Entrevista realizada.";
+
+            case ACCEPTED ->
+                "Candidatura aceite.";
+
+            case REJECTED ->
+                "Candidatura rejeitada.";
+
+            case WITHDRAWN ->
+                "Candidatura retirada.";
+
+            case CANCELLED ->
+                "Candidatura cancelada.";
         };
 
         String observation = feedback == null
@@ -471,43 +622,56 @@ public class CompanyApplicationService {
             : observation;
     }
 
+    // =====================================
+    // CONSTRUIR MENSAGEM DE NOTIFICAÇÃO
+    // =====================================
 
     private String buildNotificationMessage(
             Application application) {
 
-        String title = application.getJob().getTitle();
+        String title =
+            application.getJob().getTitle();
 
         return switch (application.getStatus()) {
+
             case UNDER_REVIEW ->
-                "A tua candidatura à vaga \"" + title
+                "A tua candidatura à vaga \""
+                    + title
                     + "\" está em análise.";
 
             case SHORTLISTED ->
                 "Foste pré-seleccionado para a vaga \""
-                    + title + "\".";
+                    + title
+                    + "\".";
 
             case INTERVIEW_SCHEDULED ->
                 "Foi agendada uma entrevista para a vaga \""
-                    + title + "\" em "
+                    + title
+                    + "\" em "
                     + application.getInterviewScheduledAt()
                     + ". Consulta os detalhes da candidatura.";
 
             case INTERVIEW_COMPLETED ->
-                "A entrevista da vaga \"" + title
+                "A entrevista da vaga \""
+                    + title
                     + "\" foi registada como realizada.";
 
             case ACCEPTED ->
                 "Parabéns! A tua candidatura à vaga \""
-                    + title + "\" foi aceite pela empresa."
-                    + " Aguarda a formalização pela Extensão.";
+                    + title
+                    + "\" foi aceite pela empresa. "
+                    + "Deves tratar a documentação "
+                    + "junto da área competente do ISPTEC.";
 
             case REJECTED ->
-                "A tua candidatura à vaga \"" + title
+                "A tua candidatura à vaga \""
+                    + title
                     + "\" foi rejeitada. Consulta o motivo.";
 
             default ->
                 "O estado da tua candidatura à vaga \""
-                    + title + "\" foi actualizado.";
+                    + title
+                    + "\" foi actualizado.";
         };
     }
 
@@ -519,10 +683,13 @@ public class CompanyApplicationService {
             Application application) {
 
         Student student = application.getStudent();
+
         Job job = application.getJob();
+
         Company company = job.getCompany();
 
-        String companyName = company.getTradeName();
+        String companyName =
+            company.getTradeName();
 
         if (companyName == null || companyName.isBlank()) {
             companyName = company.getLegalName();

@@ -1,6 +1,8 @@
+
 package ao.co.nzoji.service;
 
 import ao.co.nzoji.dto.response.StudentJobResponse;
+
 import ao.co.nzoji.model.*;
 import ao.co.nzoji.repository.*;
 
@@ -19,6 +21,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class StudentJobService {
+
+    private static final ZoneId ZONE =
+        ZoneId.of("Africa/Luanda");
 
     private final JobRepository jobRepository;
     private final StudentRepository studentRepository;
@@ -41,7 +46,7 @@ public class StudentJobService {
     }
 
     // =====================================
-    // IDENTIFICAR ESTUDANTE
+    // IDENTIFICAR ESTUDANTE AUTENTICADO
     // =====================================
 
     private Student getApprovedStudent(Jwt jwt) {
@@ -53,7 +58,8 @@ public class StudentJobService {
             );
         }
 
-        User user = userRepository.findByEmail(jwt.getSubject())
+        User user = userRepository
+            .findByEmail(jwt.getSubject())
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.UNAUTHORIZED,
                 "Utilizador não encontrado."
@@ -69,11 +75,14 @@ public class StudentJobService {
         if (user.getAccountStatus() != AccountStatus.ACTIVE) {
             throw new ResponseStatusException(
                 HttpStatus.FORBIDDEN,
-                "A conta encontra-se bloqueada."
+                "A tua conta encontra-se bloqueada."
             );
         }
 
-        Student student = studentRepository.findById(user.getId())
+        // Procurar o Student através do User,
+        // sem assumir que possuem o mesmo ID.
+        Student student = studentRepository
+            .findByUserId(user.getId())
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.FORBIDDEN,
                 "Completa primeiro o teu perfil."
@@ -82,7 +91,7 @@ public class StudentJobService {
         if (student.getStatus() != ProfileStatus.APPROVED) {
             throw new ResponseStatusException(
                 HttpStatus.FORBIDDEN,
-                "O perfil precisa de aprovação da Extensão."
+                "O teu perfil precisa de aprovação da Extensão."
             );
         }
 
@@ -90,7 +99,7 @@ public class StudentJobService {
     }
 
     // =====================================
-    // LISTAR E FILTRAR VAGAS
+    // LISTAR, PESQUISAR E FILTRAR VAGAS
     // =====================================
 
     @Transactional(readOnly = true)
@@ -104,9 +113,7 @@ public class StudentJobService {
 
         Student student = getApprovedStudent(jwt);
 
-        LocalDate today = LocalDate.now(
-            ZoneId.of("Africa/Luanda")
-        );
+        LocalDate today = LocalDate.now(ZONE);
 
         List<Job> jobs = jobRepository.findAvailableJobs(
             JobStatus.PUBLISHED,
@@ -117,19 +124,34 @@ public class StudentJobService {
 
         Stream<Job> filtered = jobs.stream();
 
-        // Pesquisa por título, área e empresa
+        // =====================================
+        // PESQUISA POR TÍTULO, ÁREA E EMPRESA
+        // =====================================
+
         if (hasText(search)) {
+
             String term = normalize(search);
 
             filtered = filtered.filter(job ->
                 contains(job.getTitle(), term)
                 || contains(job.getArea(), term)
-                || contains(job.getCompany().getLegalName(), term)
-                || contains(job.getCompany().getTradeName(), term)
+                || contains(
+                    job.getCompany().getLegalName(),
+                    term
+                )
+                || contains(
+                    job.getCompany().getTradeName(),
+                    term
+                )
             );
         }
 
+        // =====================================
+        // FILTRAR POR PROVÍNCIA
+        // =====================================
+
         if (hasText(province)) {
+
             String value = normalize(province);
 
             filtered = filtered.filter(job ->
@@ -137,21 +159,38 @@ public class StudentJobService {
             );
         }
 
+        // =====================================
+        // FILTRAR POR MODALIDADE
+        // =====================================
+
         if (hasText(workMode)) {
-            String value = workMode.trim().toUpperCase(Locale.ROOT);
+
+            String value = workMode
+                .trim()
+                .toUpperCase(Locale.ROOT);
 
             filtered = filtered.filter(job ->
                 value.equals(job.getWorkMode())
             );
         }
 
+        // =====================================
+        // FILTRAR POR REMUNERAÇÃO
+        // =====================================
+
         if (paid != null) {
+
             filtered = filtered.filter(job ->
                 paid.equals(job.getPaid())
             );
         }
 
+        // =====================================
+        // MOSTRAR APENAS VAGAS ELEGÍVEIS
+        // =====================================
+
         if (Boolean.TRUE.equals(eligibleOnly)) {
+
             filtered = filtered.filter(job ->
                 checkEligibility(student, job) == null
             );
@@ -163,7 +202,7 @@ public class StudentJobService {
     }
 
     // =====================================
-    // CONSULTAR DETALHES DA VAGA
+    // CONSULTAR DETALHES DE UMA VAGA
     // =====================================
 
     @Transactional(readOnly = true)
@@ -173,22 +212,33 @@ public class StudentJobService {
 
         Student student = getApprovedStudent(jwt);
 
-        Job job = jobRepository.findById(jobId)
+        Job job = jobRepository
+            .findById(jobId)
             .orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
                 "Vaga não encontrada."
             ));
 
-        LocalDate today = LocalDate.now(
-            ZoneId.of("Africa/Luanda")
-        );
+        LocalDate today = LocalDate.now(ZONE);
 
+        // Vaga publicada e dentro do prazo.
         if (job.getStatus() != JobStatus.PUBLISHED
                 || job.getApplicationDeadline() == null
-                || job.getApplicationDeadline().isBefore(today)
-                || job.getCompany().getStatus()
-                    != ProfileStatus.APPROVED
-                || job.getCompany().getUser().getAccountStatus()
+                || job.getApplicationDeadline().isBefore(today)) {
+
+            throw new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Esta vaga não está disponível."
+            );
+        }
+
+        // Empresa aprovada e conta activa.
+        Company company = job.getCompany();
+
+        if (company == null
+                || company.getStatus() != ProfileStatus.APPROVED
+                || company.getUser() == null
+                || company.getUser().getAccountStatus()
                     != AccountStatus.ACTIVE) {
 
             throw new ResponseStatusException(
@@ -204,72 +254,117 @@ public class StudentJobService {
     // VERIFICAR ELEGIBILIDADE ACADÉMICA
     // =====================================
 
-    private String checkEligibility(Student student, Job job) {
-        return eligibilityService.checkEligibility(student, job);
+    private String checkEligibility(
+            Student student,
+            Job job) {
+
+        return eligibilityService.checkEligibility(
+            student,
+            job
+        );
     }
 
     // =====================================
     // CONVERTER PARA DTO
     // =====================================
 
-    private StudentJobResponse toResponse(
-            Student student,
-            Job job) {
+   
+private StudentJobResponse toResponse(
+        Student student,
+        Job job) {
 
-        Company company = job.getCompany();
+    // =====================================
+    // EMPRESA
+    // =====================================
 
-        String companyName = hasText(company.getTradeName())
-            ? company.getTradeName()
-            : company.getLegalName();
+    Company company = job.getCompany();
 
-        String eligibilityMessage =
-            checkEligibility(student, job);
+    String companyName = hasText(company.getTradeName())
+        ? company.getTradeName()
+        : company.getLegalName();
 
-        boolean alreadyApplied =
-            applicationRepository.existsByStudentIdAndJobId(
-                student.getId(),
-                job.getId()
-            );
+    // =====================================
+    // LOGÓTIPO DA EMPRESA
+    // =====================================
 
-        return new StudentJobResponse(
-            job.getId(),
+    String companyLogoUrl = null;
 
-            company.getId(),
-            companyName,
-
-            job.getTitle(),
-            job.getDescription(),
-            job.getResponsibilities(),
-            job.getBenefits(),
-            job.getArea(),
-
-            job.getMandatoryRequirements(),
-            job.getPreferredRequirements(),
-            job.getEligibleCourses(),
-            job.getMinimumAcademicYear(),
-
-            job.getProvince(),
-            job.getMunicipality(),
-            job.getLocation(),
-            job.getWorkMode(),
-            job.getScheduleType(),
-
-            job.getPositions(),
-            job.getDurationMonths(),
-            job.getPaid(),
-            job.getExpectedStartDate(),
-            job.getApplicationDeadline(),
-
-            eligibilityMessage == null,
-            eligibilityMessage == null
-                ? "Cumpre os critérios académicos desta vaga."
-                : eligibilityMessage,
-            alreadyApplied
-        );
+    if (hasText(company.getLogoPath())) {
+        companyLogoUrl = "/api/companies/"
+            + company.getId()
+            + "/logo";
     }
 
     // =====================================
-    // AUXILIARES
+    // ELEGIBILIDADE
+    // =====================================
+
+    String eligibilityMessage =
+        checkEligibility(student, job);
+
+    // =====================================
+    // VERIFICAR CANDIDATURA
+    // =====================================
+
+    boolean alreadyApplied =
+        applicationRepository.existsByStudentIdAndJobId(
+            student.getId(),
+            job.getId()
+        );
+
+    // =====================================
+    // CONSTRUIR RESPOSTA
+    // =====================================
+
+    return new StudentJobResponse(
+        job.getId(),
+
+        // EMPRESA
+        company.getId(),
+        companyName,
+        companyLogoUrl,
+
+        // INFORMAÇÕES DA VAGA
+        job.getTitle(),
+        job.getDescription(),
+        job.getResponsibilities(),
+        job.getBenefits(),
+        job.getArea(),
+
+        // REQUISITOS
+        job.getMandatoryRequirements(),
+        job.getPreferredRequirements(),
+        job.getEligibleCourses(),
+        job.getMinimumAcademicYear(),
+
+        // LOCALIZAÇÃO
+        job.getProvince(),
+        job.getMunicipality(),
+        job.getLocation(),
+        job.getWorkMode(),
+        job.getScheduleType(),
+
+        // CONDIÇÕES
+        job.getPositions(),
+        job.getDurationMonths(),
+        job.getPaid(),
+        job.getExpectedStartDate(),
+        job.getApplicationDeadline(),
+
+        // ELEGIBILIDADE
+        eligibilityMessage == null,
+
+        eligibilityMessage == null
+            ? "Cumpre os critérios académicos desta vaga."
+            : eligibilityMessage,
+
+        alreadyApplied
+    );
+}
+
+
+    // =====================================
+    // MÉTODOS AUXILIARES
     // =====================================
 
     private boolean hasText(String value) {

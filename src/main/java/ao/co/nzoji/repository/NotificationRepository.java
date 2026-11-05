@@ -39,4 +39,6 @@ public interface NotificationRepository
     int markAllAsRead(
         @Param("recipientId") Long recipientId
     );
+
+    
 }

@@ -12,10 +12,16 @@ import jakarta.validation.Valid;
 
 import java.util.List;
 
+import org.springframework.http.MediaTypeFactory;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
 
 @RestController
 @RequestMapping("/api/extension/validation")
@@ -175,6 +181,59 @@ public class ValidationController {
             @PathVariable Long id) {
 
         return validationService.getCompanyHistory(jwt, id);
+    }
+
+    @GetMapping("/students/{id}/files/{type}")
+    public ResponseEntity<Resource> getStudentFile(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id,
+            @PathVariable String type) {
+
+        Resource resource = validationService.getStudentFile(
+            jwt,
+            id,
+            type
+        );
+
+        return ResponseEntity.ok()
+                .contentType(
+                    MediaTypeFactory.getMediaType(resource)
+                        .orElse(MediaType.APPLICATION_OCTET_STREAM)
+                )
+                .header(
+                    HttpHeaders.CONTENT_DISPOSITION,
+                    "inline"
+                )
+                .body(resource);
+    }
+
+    
+    // =====================================
+    // VISUALIZAR DOCUMENTOS DA EMPRESA
+    // =====================================
+
+    @GetMapping("/companies/{id}/files/{type}")
+    public ResponseEntity<Resource> getCompanyFile(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id,
+            @PathVariable String type) {
+
+        Resource resource = validationService.getCompanyFile(
+            jwt,
+            id,
+            type
+        );
+
+        return ResponseEntity.ok()
+                .contentType(
+                    MediaTypeFactory.getMediaType(resource)
+                        .orElse(MediaType.APPLICATION_OCTET_STREAM)
+                )
+                .header(
+                    HttpHeaders.CONTENT_DISPOSITION,
+                    "inline"
+                )
+                .body(resource);
     }
 
 
