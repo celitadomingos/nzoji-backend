@@ -27,6 +27,10 @@ public class Student {
     @Column(unique = true, length = 50)
     private String studentNumber;
 
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "course_id")
+    private Course academicCourse;
+    public Course getAcademicCourse() { return academicCourse; }
+    public void setAcademicCourse(Course value) { academicCourse=value; }
     private String course;
     private String department;
     private Integer academicYear;
@@ -117,10 +121,10 @@ public class Student {
     public String getStudentNumber() { return studentNumber; }
     public void setStudentNumber(String v) { studentNumber = v; }
 
-    public String getCourse() { return course; }
+    public String getCourse() { return academicCourse == null ? course : academicCourse.getName(); }
     public void setCourse(String v) { course = v; }
 
-    public String getDepartment() { return department; }
+    public String getDepartment() { return academicCourse == null ? department : academicCourse.getDepartment().getName(); }
     public void setDepartment(String v) { department = v; }
 
     public Integer getAcademicYear() { return academicYear; }

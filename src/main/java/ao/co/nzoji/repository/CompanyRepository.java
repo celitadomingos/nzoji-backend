@@ -1,6 +1,8 @@
 package ao.co.nzoji.repository;
 
 import ao.co.nzoji.model.Company;
+import ao.co.nzoji.model.AccountStatus;
+import org.springframework.data.domain.Pageable;
 import ao.co.nzoji.model.ProfileStatus;
 
 import java.util.List;
@@ -18,6 +20,9 @@ public interface CompanyRepository
     boolean existsByNif(String nif);
 
     List<Company> findByStatus(ProfileStatus status);
+
+    List<Company> findByStatusAndUserAccountStatus(
+        ProfileStatus status, AccountStatus accountStatus, Pageable pageable);
 
     long countByStatus(ProfileStatus status);
 }

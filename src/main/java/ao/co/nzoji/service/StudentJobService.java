@@ -25,6 +25,7 @@ public class StudentJobService {
     private static final ZoneId ZONE =
         ZoneId.of("Africa/Luanda");
 
+    private final InternshipRepository internshipRepository;
     private final JobRepository jobRepository;
     private final StudentRepository studentRepository;
     private final UserRepository userRepository;
@@ -36,7 +37,8 @@ public class StudentJobService {
             StudentRepository studentRepository,
             UserRepository userRepository,
             ApplicationRepository applicationRepository,
-            JobEligibilityService eligibilityService) {
+            JobEligibilityService eligibilityService, InternshipRepository internshipRepository) {
+        this.internshipRepository = internshipRepository;
 
         this.jobRepository = jobRepository;
         this.studentRepository = studentRepository;
@@ -258,10 +260,10 @@ public class StudentJobService {
             Student student,
             Job job) {
 
-        return eligibilityService.checkEligibility(
-            student,
-            job
-        );
+        if (internshipRepository.existsByApplicationStudentIdAndStatusIn(student.getId(), List.of(
+            InternshipStatus.PENDING_FORMALIZATION, InternshipStatus.READY_TO_START, InternshipStatus.ACTIVE)))
+            return "Já tens um estágio atribuído. Não podes candidatar-te a outra vaga.";
+        return eligibilityService.checkEligibility(student, job);
     }
 
     // =====================================
@@ -301,6 +303,9 @@ private StudentJobResponse toResponse(
 
     String eligibilityMessage =
         checkEligibility(student, job);
+
+    Double compatibilityScore =
+        eligibilityMessage == null ? eligibilityService.calculateCompatibilityScore(student, job) : null;
 
     // =====================================
     // VERIFICAR CANDIDATURA
@@ -358,7 +363,9 @@ private StudentJobResponse toResponse(
             ? "Cumpre os critérios académicos desta vaga."
             : eligibilityMessage,
 
-        alreadyApplied
+        alreadyApplied,
+        compatibilityScore,
+        eligibilityService.explain(student, job, compatibilityScore)
     );
 }
 

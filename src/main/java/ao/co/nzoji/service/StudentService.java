@@ -27,6 +27,7 @@ import org.springframework.core.io.Resource;
 
 @Service
 public class StudentService {
+    private final AcademicService academicService;
 
     private final StudentRepository studentRepository;
     private final UserRepository userRepository;
@@ -42,9 +43,10 @@ public class StudentService {
             StudentProfileValidationService validationService,
             FileStorageService fileStorageService,
             ValidationRepository validationRepository,
-            NotificationService notificationService) {
+            NotificationService notificationService, AcademicService academicService) {
 
         this.studentRepository = studentRepository;
+        this.academicService = academicService;
         this.userRepository = userRepository;
         this.validationService = validationService;
         this.fileStorageService = fileStorageService;
@@ -160,8 +162,7 @@ public class StudentService {
         student.setStudentNumber(
             trimOrNull(request.studentNumber())
         );
-        student.setCourse(trimOrNull(request.course()));
-        student.setDepartment(trimOrNull(request.department()));
+        academicService.assign(student, request.course());
         student.setAcademicYear(request.academicYear());
         student.setAcademicPeriod(
             trimOrNull(request.academicPeriod())
@@ -207,7 +208,7 @@ public class StudentService {
         User user = getAuthenticatedStudent(jwt);
         Student student = getOrCreateProfile(user);
 
-        requireEditable(student);
+        requireDocumentsEditable(student);
 
         String imagePath = fileStorageService.saveImage(
             file,
@@ -233,7 +234,7 @@ public class StudentService {
         User user = getAuthenticatedStudent(jwt);
         Student student = getOrCreateProfile(user);
 
-        requireEditable(student);
+        requireDocumentsEditable(student);
 
         String cvPath = fileStorageService.savePdf(
             file,
@@ -259,7 +260,7 @@ public class StudentService {
         User user = getAuthenticatedStudent(jwt);
         Student student = getOrCreateProfile(user);
 
-        requireEditable(student);
+        requireDocumentsEditable(student);
 
         String path = fileStorageService.savePdf(
             file,
@@ -341,6 +342,12 @@ public class StudentService {
     // =====================================
     // VERIFICAR PERMISSÃO DE EDIÇÃO
     // =====================================
+
+    private void requireDocumentsEditable(Student student) {
+        if (student.getStatus() != ProfileStatus.APPROVED) {
+            requireEditable(student);
+        }
+    }
 
     private void requireEditable(Student student) {
 

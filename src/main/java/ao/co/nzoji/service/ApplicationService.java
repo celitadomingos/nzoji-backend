@@ -498,6 +498,37 @@ public class ApplicationService {
     // CONVERTER ENTIDADE PARA DTO
     // =====================================
 
+    private void requireActiveExtension(Jwt jwt) {
+        if (jwt == null || jwt.getSubject() == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "É necessário iniciar sessão.");
+        }
+        User user = userRepository.findByEmail(jwt.getSubject())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Utilizador não encontrado."));
+        if (user.getRole() != Role.EXTENSION || user.getAccountStatus() != AccountStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso exclusivo da Extensão activa.");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<ApplicationResponse> getExtensionApplications(Jwt jwt) {
+        requireActiveExtension(jwt);
+        return applicationRepository.findAll(org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Direction.DESC, "submittedAt"))
+            .stream().map(this::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ApplicationStatusHistoryResponse> getExtensionApplicationHistory(Jwt jwt, Long id) {
+        requireActiveExtension(jwt);
+        if (!applicationRepository.existsById(id)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Candidatura não encontrada.");
+        }
+        return historyRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(id).stream()
+            .map(history -> new ApplicationStatusHistoryResponse(history.getId(), id,
+                history.getPreviousStatus(), history.getNewStatus(), history.getObservation(), history.getCreatedAt()))
+            .toList();
+    }
+
     private ApplicationResponse toResponse(
             Application application) {
 

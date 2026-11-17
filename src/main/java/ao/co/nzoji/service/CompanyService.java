@@ -192,7 +192,7 @@ public class CompanyService {
         User user = getAuthenticatedCompany(jwt);
         Company company = getOrCreateProfile(user);
 
-        requireEditable(company);
+        requireDocumentsEditable(company);
 
         String path = fileStorageService.saveImage(
             file,
@@ -217,7 +217,7 @@ public class CompanyService {
         User user = getAuthenticatedCompany(jwt);
         Company company = getOrCreateProfile(user);
 
-        requireEditable(company);
+        requireDocumentsEditable(company);
 
         String path = fileStorageService.savePdf(
             file,
@@ -242,7 +242,7 @@ public class CompanyService {
         User user = getAuthenticatedCompany(jwt);
         Company company = getOrCreateProfile(user);
 
-        requireEditable(company);
+        requireDocumentsEditable(company);
 
         String path = fileStorageService.savePdf(
             file,
@@ -319,6 +319,12 @@ public class CompanyService {
     // =====================================
     // VERIFICAR PERMISSÃO DE EDIÇÃO
     // =====================================
+
+    private void requireDocumentsEditable(Company company) {
+        if (company.getStatus() != ProfileStatus.APPROVED) {
+            requireEditable(company);
+        }
+    }
 
     private void requireEditable(Company company) {
 

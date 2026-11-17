@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import ao.co.nzoji.dto.request.ChangeUserStatusRequest;
 import ao.co.nzoji.dto.request.UpdateUserRequest;
+import ao.co.nzoji.dto.request.UpdateMyProfileRequest;
 import ao.co.nzoji.dto.response.UserResponse;
 import ao.co.nzoji.service.UserService;
 
@@ -110,7 +111,7 @@ public class UserController {
     @PutMapping("/me")
     public ResponseEntity<UserResponse> updateMyProfile(
             Authentication authentication,
-            @Valid @RequestBody UpdateUserRequest request) {
+            @Valid @RequestBody UpdateMyProfileRequest request) {
 
         UserResponse response =
                 userService.updateMyProfile(

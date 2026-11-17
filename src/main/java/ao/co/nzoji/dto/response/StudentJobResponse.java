@@ -41,7 +41,9 @@ public record StudentJobResponse(
     // ELEGIBILIDADE
     boolean eligible,
     String eligibilityMessage,
-    boolean alreadyApplied
+    boolean alreadyApplied,
+    Double compatibilityScore,
+    String recommendationReason
 ) {
 
 }

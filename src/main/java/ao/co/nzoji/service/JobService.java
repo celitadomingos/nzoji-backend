@@ -32,6 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class JobService {
+    private final AcademicService academicService;
 
     private final JobRepository jobRepository;
     private final CompanyRepository companyRepository;
@@ -44,10 +45,11 @@ public class JobService {
             CompanyRepository companyRepository,
             UserRepository userRepository,
             NotificationService notificationService,
-            JobValidationHistoryRepository historyRepository) {
+            JobValidationHistoryRepository historyRepository, AcademicService academicService) {
 
         this.jobRepository = jobRepository;
         this.companyRepository = companyRepository;
+        this.academicService = academicService;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
         this.historyRepository = historyRepository;
@@ -146,9 +148,7 @@ public class JobService {
         job.setPreferredRequirements(
             clean(request.preferredRequirements())
         );
-        job.setEligibleCourses(
-            clean(request.eligibleCourses())
-        );
+        academicService.assign(job, request.eligibleCourses());
         job.setMinimumAcademicYear(
             request.minimumAcademicYear()
         );
@@ -254,9 +254,7 @@ public class JobService {
         }
 
         if (request.eligibleCourses() != null) {
-            job.setEligibleCourses(
-                clean(request.eligibleCourses())
-            );
+            academicService.assign(job, request.eligibleCourses());
         }
 
         if (request.minimumAcademicYear() != null) {

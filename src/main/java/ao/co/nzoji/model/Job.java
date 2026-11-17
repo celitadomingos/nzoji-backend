@@ -54,6 +54,11 @@ public class Job {
     // Cursos elegíveis para a vaga
     @Column(length = 1000)
     private String eligibleCourses;
+    @ManyToMany
+    @JoinTable(name="job_eligible_courses",joinColumns=@JoinColumn(name="job_id"),inverseJoinColumns=@JoinColumn(name="course_id"))
+    private java.util.Set<Course> acceptedCourses = new java.util.HashSet<>();
+    public java.util.Set<Course> getAcceptedCourses() { return acceptedCourses; }
+    public void setAcceptedCourses(java.util.Set<Course> value) { acceptedCourses=value; }
 
     // Ano académico mínimo
     private Integer minimumAcademicYear;
@@ -168,7 +173,7 @@ public class Job {
     public String getPreferredRequirements() {return preferredRequirements;}
     public void setPreferredRequirements(String value) { this.preferredRequirements = value;}
 
-    public String getEligibleCourses() {return eligibleCourses;}
+    public String getEligibleCourses() {return acceptedCourses.isEmpty() ? eligibleCourses : acceptedCourses.stream().map(Course::getName).sorted().collect(java.util.stream.Collectors.joining(", "));}
 
     public void setEligibleCourses(String eligibleCourses) {
         this.eligibleCourses = eligibleCourses;

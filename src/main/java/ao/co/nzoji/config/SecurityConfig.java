@@ -102,6 +102,10 @@ public class SecurityConfig {
             .requestMatchers("/api/students/**")
                 .hasRole("STUDENT")
 
+            // Informação pública: apenas empresas aprovadas e logótipos.
+            .requestMatchers(HttpMethod.GET,
+                "/api/public/companies", "/api/companies/*/logo").permitAll()
+
             // Endpoints da empresa
             .requestMatchers("/api/companies/**")
                 .hasRole("COMPANY")
@@ -111,11 +115,6 @@ public class SecurityConfig {
             // Notificações partilhadas pelos quatro perfis
             .requestMatchers("/api/notifications/**")
                 .authenticated()
-
-            .requestMatchers(
-                HttpMethod.GET,
-                "/api/companies/*/logo"
-            ).permitAll()
 
             // Alteração de palavra-passe
             .requestMatchers(

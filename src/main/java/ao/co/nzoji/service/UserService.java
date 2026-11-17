@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 
 import ao.co.nzoji.dto.request.UpdateUserRequest;
+import ao.co.nzoji.dto.request.UpdateMyProfileRequest;
 import ao.co.nzoji.dto.response.UserResponse;
 import ao.co.nzoji.model.AccountStatus;
 import ao.co.nzoji.model.User;
@@ -110,7 +111,7 @@ public UserResponse getMyProfile(Authentication authentication) {
 @Transactional
 public UserResponse updateMyProfile(
         Authentication authentication,
-        UpdateUserRequest request) {
+        UpdateMyProfileRequest request) {
 
     User user = getAuthenticatedUser(authentication);
 
